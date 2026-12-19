@@ -9,4 +9,28 @@ function pickRandom(arr) {
   return arr[Math.floor(Math.random() * arr.length)];
 }
 
-module.exports = { trimDescription, pickRandom };
+const CONTROL_CHARS_RE = /[\x00-\x1f\x7f-\x9f]/g;
+const COLLAPSE_SPACES_RE = / {2,}/g;
+const NAME_MAX_LEN = 50;
+
+function sanitizeName(raw) {
+  if (!raw || typeof raw !== "string") return "未知";
+  return raw
+    .replace(CONTROL_CHARS_RE, " ")
+    .replace(/</g, "＜")
+    .replace(/>/g, "＞")
+    .replace(/"/g, "＂")
+    .replace(COLLAPSE_SPACES_RE, " ")
+    .trim()
+    .slice(0, NAME_MAX_LEN);
+}
+
+// Reactions people actually added. 西寶 pre-seeds some herself (story-quiz
+// A–D options), and Discord counts her own reaction in `count` — without this
+// the recap reads her seeds as votes / popularity.
+function humanReactionCount(reaction) {
+  const count = reaction?.count || 0;
+  return Math.max(0, count - (reaction?.me ? 1 : 0));
+}
+
+module.exports = { trimDescription, pickRandom, sanitizeName, humanReactionCount };

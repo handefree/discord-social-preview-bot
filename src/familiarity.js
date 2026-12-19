@@ -77,6 +77,35 @@ function recordMessage(guildId, userId, displayName) {
   startFlushTimer();
 }
 
+// Erasure writes through immediately — a deletion sitting in the 60s flush
+// window would be lost (i.e. undone) by a crash.
+function deleteUserFamiliarity(guildId, userId) {
+  if (!guildId || !userId) return null;
+  const data = load();
+  const removed = data[guildId]?.[userId];
+  if (!removed) return null;
+  delete data[guildId][userId];
+  if (Object.keys(data[guildId]).length === 0) delete data[guildId];
+  dirty = true;
+  flush();
+  return removed;
+}
+
+function deleteGuildFamiliarity(guildId) {
+  if (!guildId) return 0;
+  const data = load();
+  if (!(guildId in data)) return 0;
+  const count = Object.keys(data[guildId]).length;
+  delete data[guildId];
+  dirty = true;
+  flush();
+  return count;
+}
+
+function listGuildIds() {
+  return Object.keys(load());
+}
+
 function tierLabel(count) {
   for (const t of TIERS) {
     if (count >= t.min) return t.label;
@@ -88,26 +117,36 @@ function getFamiliarityRoster(guildId) {
   if (!guildId) return [];
   const data = load();
   const entries = data[guildId] || {};
-  return Object.values(entries)
-    .filter((e) => e.count > 0)
-    .sort((a, b) => b.count - a.count)
+  return Object.entries(entries)
+    .filter(([, e]) => e.count > 0)
+    .sort(([, a], [, b]) => b.count - a.count)
     .slice(0, ROSTER_LIMIT)
-    .map((e) => ({ name: e.name, count: e.count, tier: tierLabel(e.count) }));
+    .map(([userId, e]) => ({ userId, name: e.name, count: e.count, tier: tierLabel(e.count) }));
 }
+
+const { sanitizeName } = require("./utils");
 
 function buildFamiliarityBlock(roster) {
   if (!roster || roster.length === 0) return "";
 
   // Group by tier in canonical order; only emit tiers that have members so
   // 西寶 doesn't see empty buckets.
+  // Inside a tier, order by userId rather than count: count order reshuffles
+  // the line whenever two people trade places, which breaks the DeepSeek
+  // prefix cache for everything after it. Tier membership changes far less.
   const byTier = new Map();
-  for (const r of roster) {
+  const ordered = [...roster].sort((x, y) => String(x.userId ?? "").localeCompare(String(y.userId ?? "")));
+  for (const r of ordered) {
     if (!r.tier) continue;
     if (!byTier.has(r.tier)) byTier.set(r.tier, []);
-    byTier.get(r.tier).push(r.name);
+    // aliases (optional, added by chain.js) = what group members call them.
+    const aliases = Array.isArray(r.aliases) && r.aliases.length > 0
+      ? `（群友叫：${r.aliases.map(sanitizeName).join("、")}）`
+      : "";
+    byTier.get(r.tier).push(sanitizeName(r.name) + aliases);
   }
 
-  const lines = ["## 群友熟悉度 (這個伺服器累積發言計數)"];
+  const lines = ["## 群友熟悉度 (這個伺服器累積發言計數；括號是群友平常叫他的綽號)"];
   for (const t of TIERS) {
     const names = byTier.get(t.label);
     if (!names || names.length === 0) continue;
@@ -127,6 +166,9 @@ module.exports = {
   TIERS,
   ROSTER_LIMIT,
   recordMessage,
+  deleteUserFamiliarity,
+  deleteGuildFamiliarity,
+  listGuildIds,
   getFamiliarityRoster,
   buildFamiliarityBlock,
   tierLabel,

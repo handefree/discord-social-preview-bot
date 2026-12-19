@@ -52,6 +52,16 @@ const REDDIT_HOSTS = new Set([
 ]);
 const PIXIV_HOSTS = new Set(["pixiv.net", "www.pixiv.net"]);
 const BLUESKY_HOSTS = new Set(["bsky.app", "www.bsky.app"]);
+// Pinterest 有一整排國別子網域（tw./jp./in./…），也有 pinterest.jp 這類國別
+// 網域，列舉不完 —— 用 pattern 判。pin.it 是 app 分享的短網址。
+const PINTEREST_HOST_RE = /^(?:[a-z]{2,3}\.)?pinterest\.(?:com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/;
+const PINTEREST_SHORT_HOSTS = new Set(["pin.it"]);
+function isPinterestShortHost(hostname) {
+  return PINTEREST_SHORT_HOSTS.has(hostname);
+}
+function isPinterestHost(hostname) {
+  return PINTEREST_HOST_RE.test(hostname) || isPinterestShortHost(hostname);
+}
 
 const SUPPORTED_HOSTS = new Set([
   ...THREADS_HOSTS,
@@ -66,7 +76,7 @@ const SUPPORTED_HOSTS = new Set([
   ...BILIBILI_HOSTS,
 ]);
 
-const URL_REGEX = /https?:\/\/[^\s<>()]+/gi;
+const URL_REGEX = /https?:\/\/(?:(?!\|\|)[^\s<>()])+/gi;
 const IGNORE_MARKERS = ["fxignore", "previewignore", "nopreview"];
 
 const UNIVERSAL_TRACKING_PARAMS = [
@@ -136,26 +146,44 @@ function normalizeUrl(rawUrl) {
   return url.toString();
 }
 
-function extractSupportedUrls(content) {
-  const matches = content.match(URL_REGEX) || [];
-  const urls = [];
-  const seen = new Set();
-
-  for (const raw of matches) {
+// Keep offsets until after classifying each occurrence. A hidden copy wins
+// when tracking parameters make two different spellings normalize alike.
+function extractPreviewLinks(content) {
+  const spans = [];
+  let start = null;
+  for (const token of content.matchAll(/\\[\s\S]|(`+)[\s\S]*?\1|\|\|/g)) {
+    if (token[0] !== "||") continue;
+    if (start === null) start = token.index + 2;
+    else {
+      spans.push([start, token.index]);
+      start = null;
+    }
+  }
+  const links = new Map();
+  for (const match of content.matchAll(URL_REGEX)) {
+    const raw = match[0];
     let parsed;
     try {
       parsed = new URL(raw);
     } catch {
       continue;
     }
-    if (!SUPPORTED_HOSTS.has(parsed.hostname)) continue;
+    if (
+      !SUPPORTED_HOSTS.has(parsed.hostname) &&
+      !isPinterestHost(parsed.hostname)
+    )
+      continue;
 
     const normalized = normalizeUrl(parsed.toString());
-    if (seen.has(normalized)) continue;
-    seen.add(normalized);
-    urls.push(normalized);
+    const spoiler = spans.some(([from, to]) => match.index >= from && match.index < to);
+    if (!links.has(normalized) || spoiler)
+      links.set(normalized, { url: normalized, spoiler });
   }
-  return urls;
+  return [...links.values()];
+}
+
+function extractSupportedUrls(content) {
+  return extractPreviewLinks(content).map(({ url }) => url);
 }
 
 function replaceHostFixer(originalUrl, fixerHost) {
@@ -243,6 +271,9 @@ function isBlueskyUrl(url) {
 function isFacebookUrl(url) {
   return FACEBOOK_HOSTS.has(new URL(url).hostname);
 }
+function isPinterestUrl(url) {
+  return isPinterestHost(new URL(url).hostname);
+}
 function extractBilibiliBvid(url) {
   const parsed = new URL(url);
   const match = parsed.pathname.match(/\/video\/(BV[a-zA-Z0-9]+)/);
@@ -268,6 +299,7 @@ module.exports = {
   HOST_GATED_TRACKING_PARAMS,
   normalizeUrl,
   extractSupportedUrls,
+  extractPreviewLinks,
   replaceHostFixer,
   buildFallbackUrl,
   shouldIgnoreMessage,
@@ -283,5 +315,8 @@ module.exports = {
   isPixivUrl,
   isBlueskyUrl,
   isFacebookUrl,
+  isPinterestUrl,
+  isPinterestHost,
+  isPinterestShortHost,
   extractBilibiliBvid,
 };

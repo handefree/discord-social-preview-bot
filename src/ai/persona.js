@@ -1,12 +1,18 @@
-function buildUserTurn(message, userText) {
-  const username =
+const { sanitizeName } = require("../utils");
+
+function buildUserTurn(message, userText, extraNote = "") {
+  const raw =
     message.member?.displayName ||
     message.author?.globalName ||
     message.author?.username ||
     "使用者";
-  return userText
-    ? `<sender name="${username}"/>\n${userText}`
-    : `<sender name="${username}"/>\n（這個人 @ 了你但沒打字，可能想打招呼。）`;
+  const username = sanitizeName(raw);
+  // extraNote (currently the attached-image note from vision.js) goes AFTER the
+  // user's own words: it is context about the message, not part of what they
+  // said, and the vision path finds it by suffix when it swaps in the seeing
+  // variant.
+  const body = userText || "（這個人 @ 了你但沒打字，可能想打招呼。）";
+  return `<sender name="${username}"/>\n${body}${extraNote}`;
 }
 
 function buildOpenAIMessages(turns, persona) {
